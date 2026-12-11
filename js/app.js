@@ -3,7 +3,7 @@
    Vanilla-JS, modular PWA architecture, no CDN dependencies.
    ---------------------------------------------------------------------
    SIGNED PHORIA AXIS
-   All phoria tests (#8, #13b, #13b+1.00, #15a, #15b) share ONE signed
+   All phoria tests (#3, #8, #13b, #13b+1.00, #15a, #15b) share ONE signed
    number line:
        Exophoria   = POSITIVE   (+6.0 = 6Δ Exo)
        Orthophoria = ZERO       (0.0)
@@ -123,9 +123,15 @@ const FIELDS = [
     evaluate: () => ({ status: 'idle', note: 'baseline value' }), normText: () => 'Clinical baseline'
   },
 
-  // ---- Distance findings (6m) — #8 uses the signed phoria axis -----
+  // ---- Distance findings (6m) — #3 & #8 use the signed phoria axis -
   {
-    id: 'd8', section: 'distance', oep: '#8', label: 'Induced Phoria', sub: 'Von Graefe, distance', kind: 'phoria', unit: 'Δ',
+    id: 'd3', section: 'distance', oep: '#3', label: 'Habitual Phoria', sub: 'Von Graefe, distance (habitual Rx / unaided)', kind: 'phoria', unit: 'Δ', placeholder: '+0.5',
+    hasTooltip: true,
+    evaluate: (v) => phoriaNormStatus(v, 0.5, 0.0), normText: () => 'Norm +0.5Δ (H > +0.5, L < 0.0)'
+  },
+
+  {
+    id: 'd8', section: 'distance', oep: '#8', label: 'Induced Phoria', sub: 'Von Graefe, distance (through #7)', kind: 'phoria', unit: 'Δ', placeholder: '+0.5',
     evaluate: (v) => phoriaNormStatus(v, 0.5, 0.0), normText: () => 'Norm +0.5Δ (H > +0.5, L < 0.0)'
   },
 
@@ -370,6 +376,14 @@ renderAllFields();
                                    scroll/resize closes it
 ------------------------------------------------------------------- */
 const TOOLTIP_CONTENT = {
+  d3: `
+    <p class="tt-head">#3 Distance Habitual Phoria (6 m)</p>
+    <dl>
+      <dt>Condition</dt><dd>Measured at 6 m (20 ft) through the patient&rsquo;s habitual Rx (or unaided)</dd>
+      <dt>Axis</dt><dd>Positive (+) = Exo, 0 = Ortho, Negative (&minus;) = Eso</dd>
+      <dt>Expected</dt><dd>+0.5&nbsp;&Delta; Exophoria (High &gt; +0.5&Delta;, Low &lt; 0.0&Delta;)</dd>
+      <dt>Clinical Role</dt><dd>Establishes habitual distance posture before subjective refraction (#7). Compare #3 against Induced Phoria (#8) to quantify lens-induced vergence shift.</dd>
+    </dl>`,
   ret4: `
     <p class="tt-head">#4 Static Retinoscopy</p>
     <dl>
@@ -537,6 +551,7 @@ function collectAndEvaluate() {
     }
   });
 
+  computeDistancePhoriaShift();
   computeGradientACA();
   computeCrossCylShift();
   computeHofstetter();
@@ -556,6 +571,76 @@ function collectAndEvaluate() {
    4. DIAGNOSTIC CALCULATIONS
 ------------------------------------------------------------------- */
 let GRADIENT_ACA = null;
+
+function formatSignedHorizontalPhoria(val) {
+  if (val === null || val === undefined || isNaN(val)) return '—';
+  if (val === 0) return 'Ortho (0.0Δ)';
+  if (val > 0) return `+${fmt(val, 1)}Δ Exo`;
+  return `${fmt(Math.abs(val), 1)}Δ Eso`;
+}
+
+function renderDistancePhoriaShift(targetEl, habitual, induced, opts = {}) {
+  if (!targetEl) return;
+  const subjLabel = opts.subjLabel || '#7';
+  const showFallbackNote = Boolean(opts.showFallbackNote);
+  const hasHab = habitual !== null && habitual !== undefined && !isNaN(habitual);
+  const hasInd = induced !== null && induced !== undefined && !isNaN(induced);
+
+  if (!hasHab && !hasInd) {
+    targetEl.innerHTML = `<em>Optional: Enter both Habitual (#3) and Induced (#8) distance phorias to evaluate the lens-induced shift through ${subjLabel}.</em>`;
+    return;
+  }
+
+  if (hasHab && !hasInd) {
+    const habStr = formatSignedHorizontalPhoria(habitual);
+    const pillCls = showFallbackNote ? 'phoria-shift-pill fallback' : 'phoria-shift-pill';
+    const note = showFallbackNote
+      ? `Using <strong>#3 Habitual</strong> as fallback for Sheard&rsquo;s solver &amp; diagnostic classification until #8 is encoded.`
+      : `Enter <strong>#8 (Induced Phoria)</strong> to measure the lens-induced distance shift through ${subjLabel}.`;
+    targetEl.innerHTML = `<span class="${pillCls}">#3 Habitual: ${habStr}</span><span>${note}</span>`;
+    return;
+  }
+
+  if (!hasHab && hasInd) {
+    const indStr = formatSignedHorizontalPhoria(induced);
+    targetEl.innerHTML = `<span class="phoria-shift-pill">#8 Induced: ${indStr}</span><span>Enter <strong>#3 (Habitual Phoria)</strong> to compare against habitual distance posture.</span>`;
+    return;
+  }
+
+  const rawShift = induced - habitual;
+  const shift = Math.abs(rawShift) < 0.05 ? 0 : rawShift;
+  const habStr = formatSignedHorizontalPhoria(habitual);
+  const indStr = formatSignedHorizontalPhoria(induced);
+  const pairHtml = `<span>#3 <strong>${habStr}</strong> &rarr; #8 <strong>${indStr}</strong>.</span>`;
+
+  if (shift === 0) {
+    targetEl.innerHTML = `<span class="phoria-shift-pill neutral">No Shift (0.0&Delta;)</span>${pairHtml}<span>Distance phoria is unchanged through ${subjLabel}.</span>`;
+    return;
+  }
+
+  if (shift > 0) {
+    const interp = shift >= 2.0
+      ? `<strong style="color:var(--high);">Significant Exo shift (&ge; 2.0&Delta;):</strong> ${subjLabel} relaxes accommodative convergence (e.g., added plus / reduced minus).`
+      : `<span>Mild shift toward Exo through ${subjLabel} (relaxed accommodative convergence).</span>`;
+    targetEl.innerHTML = `<span class="phoria-shift-pill exo">+${fmt(shift, 1)}&Delta; Exo Shift</span>${pairHtml}${interp}`;
+    return;
+  }
+
+  const mag = Math.abs(shift);
+  const interp = mag >= 2.0
+    ? `<strong style="color:var(--low);">Significant Eso shift (&ge; 2.0&Delta;):</strong> ${subjLabel} stimulates accommodative convergence (e.g., added minus / reduced plus).`
+    : `<span>Mild shift toward Eso through ${subjLabel} (increased accommodative convergence).</span>`;
+  targetEl.innerHTML = `<span class="phoria-shift-pill eso">${fmt(mag, 1)}&Delta; Eso Shift</span>${pairHtml}${interp}`;
+}
+
+function computeDistancePhoriaShift() {
+  renderDistancePhoriaShift(
+    document.getElementById('manasDistShiftHint'),
+    STATE.d3,
+    STATE.d8,
+    { subjLabel: '#7', showFallbackNote: false }
+  );
+}
 
 function computeGradientACA() {
   const p1 = STATE.n13b, p2 = STATE.n13b1;
@@ -1021,7 +1106,7 @@ function classifySyndrome() {
 ------------------------------------------------------------------- */
 const PRESET_B1 = {
   age: 24, ret4: -0.25, ret5: 1.25, ret6: 0.85, sub7: -0.75,
-  d8: 1.0, d9: 5, d10break: 14, d10rec: 7, d11break: 16, d11rec: 8,
+  d3: 0.5, d8: 1.0, d9: 5, d10break: 14, d10rec: 7, d11break: 16, d11rec: 8,
   vt12a: 0.0, vt12b_supra_break: 3.5, vt12b_supra_rec: 2.0, vt12b_infra_break: 3.5, vt12b_infra_rec: 2.0,
   n13b: 6.0, n13b1: 9.0, n14a: 0.50, n14b: 0.50, n15a: 6.0, n15b: 6.0,
   n16a: 12, n16bbreak: 15, n16brec: 9, n17a: 12, n17bbreak: 18, n17brec: 14,
@@ -1030,7 +1115,7 @@ const PRESET_B1 = {
 
 const PRESET_B2 = {
   age: 24, ret4: -0.25, ret5: 1.25, ret6: 0.85, sub7: -0.75,
-  d8: 1.0, d9: 5, d10break: 14, d10rec: 7, d11break: 6, d11rec: 3,
+  d3: 0.5, d8: 1.0, d9: 5, d10break: 14, d10rec: 7, d11break: 6, d11rec: 3,
   vt12a: 0.0, vt12b_supra_break: 3.5, vt12b_supra_rec: 2.0, vt12b_infra_break: 3.5, vt12b_infra_rec: 2.0,
   n13b: 6.0, n13b1: 9.0, n14a: 0.50, n14b: 0.50, n15a: 6.0, n15b: 6.0,
   n16a: 12, n16bbreak: 15, n16brec: 9, n17a: 12, n17bbreak: 18, n17brec: 14,
@@ -1039,7 +1124,7 @@ const PRESET_B2 = {
 
 const PRESET_C = {
   age: 24, ret4: 0.00, ret5: 0.85, ret6: 0.35, sub7: -0.50,
-  d8: 0.25, d9: 8, d10break: 14, d10rec: 8, d11break: 6, d11rec: 3,
+  d3: 0.5, d8: 0.25, d9: 8, d10break: 14, d10rec: 8, d11break: 6, d11rec: 3,
   vt12a: 0.0, vt12b_supra_break: 3.5, vt12b_supra_rec: 2.0, vt12b_infra_break: 3.5, vt12b_infra_rec: 2.0,
   n13b: 6.0, n13b1: 9.5, n14a: 0.50, n14b: 0.50, n15a: 6.0, n15b: 6.0,
   n16a: 14, n16bbreak: 15, n16brec: 9, n17a: 10, n17bbreak: 16, n17brec: 10,
@@ -1048,7 +1133,7 @@ const PRESET_C = {
 
 const PRESET_VT12 = {
   age: 26, ret4: 0.00, ret5: 0.85, ret6: 0.35, sub7: -0.50,
-  d8: 0.5, d9: 8, d10break: 20, d10rec: 11, d11break: 10, d11rec: 6,
+  d3: 0.5, d8: 0.5, d9: 8, d10break: 20, d10rec: 11, d11break: 10, d11rec: 6,
   vt12a: 1.5, vt12b_supra_break: 4.0, vt12b_supra_rec: 2.0, vt12b_infra_break: 2.0, vt12b_infra_rec: 0.5,
   n13b: 6.0, n13b1: 9.0, n14a: 0.50, n14b: 0.50, n15a: 6.0, n15b: 6.0,
   n16a: 16, n16bbreak: 22, n16brec: 16, n17a: 15, n17bbreak: 23, n17brec: 19,
@@ -1264,9 +1349,10 @@ function computeHofstetterNorms(age) {
 function morganReserveStatus(value, expectedMean, sd) {
   if (value === null || value === '' || isNaN(value)) return { status: 'idle', note: '—' };
   const lower = expectedMean - (sd || 0);
+  const upper = expectedMean + (sd || 0);
   if (value < lower) return { status: 'low', note: `< ${lower}Δ (below expected)` };
-  if (value >= expectedMean + (sd || 0) * 1.5) return { status: 'high', note: `≥ ${expectedMean + (sd || 0) * 1.5}Δ (above expected)` };
-  return { status: 'wnl', note: `meets ${expectedMean}Δ norm` };
+  if (value > upper) return { status: 'high', note: `> ${upper}Δ (above expected)` };
+  return { status: 'wnl', note: `within ${lower}–${upper}Δ norm` };
 }
 
 function morganPhoriaStatus(value, mean, sd) {
@@ -1417,12 +1503,18 @@ const SCHEIMAN_FIELDS = [
     }
   },
 
-  // 3. Distance Phoria Findings (6 m): #8, BI / NFV (#11), BO / PFV (#9, #10)
+  // 3. Distance Phoria Findings (6 m): #3, #8, BI / NFV (#11), BO / PFV (#9, #10)
   {
-    id: 's_d_phoria', section: 'distance', oep: 'Pt. #8', label: 'Distance Lateral Phoria (6 m)', sub: 'Von Graefe / Maddox rod',
+    id: 's_d3_phoria', section: 'distance', oep: 'Pt. #3', label: 'Habitual Distance Phoria (6 m)', sub: 'Von Graefe / Maddox rod (habitual Rx / unaided)',
     kind: 'phoria', unit: 'Δ', step: '0.5', placeholder: '+1.0',
     evaluate: (v) => morganPhoriaStatus(v, 1.0, 2.0),
-    normText: () => '1.0Δ Exo (±2.0Δ)'
+    normText: () => '1Δ Exo ± 2Δ (1Δ Eso–3Δ Exo)'
+  },
+  {
+    id: 's_d_phoria', section: 'distance', oep: 'Pt. #8', label: 'Induced Distance Phoria (6 m)', sub: 'Von Graefe / Maddox rod (through subjective #7a)',
+    kind: 'phoria', unit: 'Δ', step: '0.5', placeholder: '+1.0',
+    evaluate: (v) => morganPhoriaStatus(v, 1.0, 2.0),
+    normText: () => '1Δ Exo ± 2Δ (1Δ Eso–3Δ Exo)'
   },
   {
     id: 's_d_bi_blur', section: 'distance', oep: 'Pt. #11', label: 'Distance BI Blur (NFV)', sub: 'Base-in to blur at 6 m',
@@ -1434,31 +1526,31 @@ const SCHEIMAN_FIELDS = [
     id: 's_d_bi_break', section: 'distance', oep: 'Pt. #11', label: 'Distance BI Break (NFV)', sub: 'Base-in to diplopia at 6 m',
     kind: 'num', unit: 'Δ', step: '1', placeholder: '7',
     evaluate: (v) => morganReserveStatus(v, 7, 3),
-    normText: () => '7Δ (±3Δ)'
+    normText: () => '7Δ ± 3Δ (4–10Δ)'
   },
   {
     id: 's_d_bi_rec', section: 'distance', oep: 'Pt. #11', label: 'Distance BI Recovery (NFV)', sub: 'Base-in recovery at 6 m',
     kind: 'num', unit: 'Δ', step: '1', placeholder: '4',
     evaluate: (v) => morganReserveStatus(v, 4, 2),
-    normText: () => '4Δ (±2Δ)'
+    normText: () => '4Δ ± 2Δ (2–6Δ)'
   },
   {
     id: 's_d_bo_blur', section: 'distance', oep: 'Pt. #9', label: 'Distance BO Blur (PFV)', sub: 'Base-out to blur at 6 m',
     kind: 'num', unit: 'Δ', step: '1', placeholder: '9',
     evaluate: (v) => morganReserveStatus(v, 9, 4),
-    normText: () => '9Δ (±4Δ)'
+    normText: () => '9Δ ± 4Δ (5–13Δ)'
   },
   {
     id: 's_d_bo_break', section: 'distance', oep: 'Pt. #10', label: 'Distance BO Break (PFV)', sub: 'Base-out to diplopia at 6 m',
     kind: 'num', unit: 'Δ', step: '1', placeholder: '19',
     evaluate: (v) => morganReserveStatus(v, 19, 8),
-    normText: () => '19Δ (±8Δ)'
+    normText: () => '19Δ ± 8Δ (11–27Δ)'
   },
   {
     id: 's_d_bo_rec', section: 'distance', oep: 'Pt. #10', label: 'Distance BO Recovery (PFV)', sub: 'Base-out recovery at 6 m',
     kind: 'num', unit: 'Δ', step: '1', placeholder: '10',
     evaluate: (v) => morganReserveStatus(v, 10, 4),
-    normText: () => '10Δ (±4Δ)'
+    normText: () => '10Δ ± 4Δ (6–14Δ)'
   },
 
   // 4. Nearpoint Phoria Findings (40 cm): NPC, #13b, #13b+1.00, Near BI (#17), Near BO (#16)
@@ -1486,7 +1578,7 @@ const SCHEIMAN_FIELDS = [
     id: 's_n_phoria', section: 'near', oep: 'Pt. #13b', label: 'Near Lateral Phoria (40 cm)', sub: 'Von Graefe at 40 cm',
     kind: 'phoria', unit: 'Δ', step: '0.5', placeholder: '+3.0',
     evaluate: (v) => morganPhoriaStatus(v, 3.0, 3.0),
-    normText: () => '3.0Δ Exo (±3.0Δ)'
+    normText: () => '3Δ Exo ± 3Δ (Ortho–6Δ Exo)'
   },
   {
     id: 's_n_phoria_plus1', section: 'near', oep: 'Pt. #13b+1.00', label: '+1.00 D Gradient Phoria', sub: 'Near lateral phoria through +1.00 D lens (Gradient AC/A input)',
@@ -1498,37 +1590,37 @@ const SCHEIMAN_FIELDS = [
     id: 's_n_bi_blur', section: 'near', oep: 'Pt. #17a', label: 'Near BI Blur (NFV)', sub: 'Base-in to blur at 40 cm',
     kind: 'num', unit: 'Δ', step: '1', placeholder: '13',
     evaluate: (v) => morganReserveStatus(v, 13, 4),
-    normText: () => '13Δ (±4Δ)'
+    normText: () => '13Δ ± 4Δ (9–17Δ)'
   },
   {
     id: 's_n_bi_break', section: 'near', oep: 'Pt. #17b', label: 'Near BI Break (NFV)', sub: 'Base-in to diplopia at 40 cm',
     kind: 'num', unit: 'Δ', step: '1', placeholder: '21',
     evaluate: (v) => morganReserveStatus(v, 21, 4),
-    normText: () => '21Δ (±4Δ)'
+    normText: () => '21Δ ± 4Δ (17–25Δ)'
   },
   {
     id: 's_n_bi_rec', section: 'near', oep: 'Pt. #17b', label: 'Near BI Recovery (NFV)', sub: 'Base-in recovery at 40 cm',
     kind: 'num', unit: 'Δ', step: '1', placeholder: '13',
     evaluate: (v) => morganReserveStatus(v, 13, 5),
-    normText: () => '13Δ (±5Δ)'
+    normText: () => '13Δ ± 5Δ (8–18Δ)'
   },
   {
     id: 's_n_bo_blur', section: 'near', oep: 'Pt. #16a', label: 'Near BO Blur (PFV)', sub: 'Base-out to blur at 40 cm',
     kind: 'num', unit: 'Δ', step: '1', placeholder: '17',
     evaluate: (v) => morganReserveStatus(v, 17, 5),
-    normText: () => '17Δ (±5Δ)'
+    normText: () => '17Δ ± 5Δ (12–22Δ)'
   },
   {
     id: 's_n_bo_break', section: 'near', oep: 'Pt. #16b', label: 'Near BO Break (PFV)', sub: 'Base-out to diplopia at 40 cm',
     kind: 'num', unit: 'Δ', step: '1', placeholder: '21',
     evaluate: (v) => morganReserveStatus(v, 21, 6),
-    normText: () => '21Δ (±6Δ)'
+    normText: () => '21Δ ± 6Δ (15–27Δ)'
   },
   {
     id: 's_n_bo_rec', section: 'near', oep: 'Pt. #16b', label: 'Near BO Recovery (PFV)', sub: 'Base-out recovery at 40 cm',
     kind: 'num', unit: 'Δ', step: '1', placeholder: '11',
     evaluate: (v) => morganReserveStatus(v, 11, 7),
-    normText: () => '11Δ (±7Δ)'
+    normText: () => '11Δ ± 7Δ (4–18Δ)'
   },
 
   // 5. Accommodative Battery: MEM (#6), MAF, BAF, NRA (#21), PRA (#20)
@@ -1541,7 +1633,7 @@ const SCHEIMAN_FIELDS = [
       if (v < 0.25) return { status: 'low', note: 'lead / lag < +0.25 D (over-accommodating)' };
       return { status: 'wnl', note: '+0.50 D expected lag' };
     },
-    normText: () => '+0.50 D (±0.25 D)'
+    normText: () => '+0.50D ± 0.25D (+0.25 to +0.75D)'
   },
   {
     id: 's_maf', section: 'accomm', oep: 'Clinical BV', label: 'Monocular Accomm. Facility (MAF)', sub: '±2.00 D flipper at 40 cm (OD/OS cpm)',
@@ -1551,7 +1643,7 @@ const SCHEIMAN_FIELDS = [
       if (v < 6) return { status: 'low', note: `${v} cpm < 6 cpm (reduced)` };
       return { status: 'wnl', note: 'meets 11 cpm norm' };
     },
-    normText: () => '11 cpm (±5 cpm)'
+    normText: () => '11 ± 5 cpm (6–16 cpm)'
   },
   {
     id: 's_maf_fail', section: 'accomm', oep: 'Clinical BV', label: 'MAF Failure Direction', sub: 'Clinical difficulty clearing lenses monocularly',
@@ -1581,7 +1673,7 @@ const SCHEIMAN_FIELDS = [
       if (v < 3) return { status: 'low', note: `${v} cpm < 3 cpm (reduced)` };
       return { status: 'wnl', note: 'meets 8 cpm norm' };
     },
-    normText: () => '8 cpm (±5 cpm)'
+    normText: () => '8 ± 5 cpm (3–13 cpm)'
   },
   {
     id: 's_baf_fail', section: 'accomm', oep: 'Clinical BV', label: 'BAF Failure Direction', sub: 'Clinical difficulty clearing lenses binocularly',
@@ -1612,7 +1704,7 @@ const SCHEIMAN_FIELDS = [
       if (v > 2.50) return { status: 'high', note: '> +2.50 D (high / latent hyperopia)' };
       return { status: 'wnl', note: 'meets +2.00 D norm' };
     },
-    normText: () => '+2.00 D (±0.50 D)'
+    normText: () => '+2.00D ± 0.50D (+1.50 to +2.50D)'
   },
   {
     id: 's_pra', section: 'accomm', oep: 'Pt. #20', label: 'Positive Relative Accomm. (PRA)', sub: 'Minus lenses to blur at 40 cm',
@@ -1622,7 +1714,7 @@ const SCHEIMAN_FIELDS = [
       if (v > -1.37) return { status: 'low', note: 'short of -1.37 D norm' };
       return { status: 'wnl', note: 'meets -2.37 D norm' };
     },
-    normText: () => '−2.37 D (±1.00 D)'
+    normText: () => '−2.37D ± 1.00D (−1.37 to −3.37D)'
   }
 ];
 
@@ -2022,6 +2114,14 @@ function evaluateScheiman() {
   // 2b. Update live Cover Test recovery dynamics & deviation pattern hint
   updateCtRecoveryHint();
 
+  // 2c. Update live Distance Habitual (#3) vs. Induced (#8) Phoria Shift banner
+  renderDistancePhoriaShift(
+    document.getElementById('scheimanDistShiftHint'),
+    SCHEIMAN_STATE.s_d3_phoria,
+    SCHEIMAN_STATE.s_d_phoria,
+    { subjLabel: '#7a', showFallbackNote: true }
+  );
+
   // 3. Auto-calculated Gradient AC/A (#13b+1.00 − #13b) vs Morgan's 4:1 ± 2
   const np = SCHEIMAN_STATE.s_n_phoria;
   const npPlus = SCHEIMAN_STATE.s_n_phoria_plus1;
@@ -2063,7 +2163,13 @@ function evaluateScheiman() {
   }
 
   // 4. Sheard's Criterion Solver (S = ⅔D − ⅓R for Exophoria vs BO Reserve)
-  const dPhoria = SCHEIMAN_STATE.s_d_phoria;
+  const dPhoriaInduced = SCHEIMAN_STATE.s_d_phoria;
+  const dPhoriaHabitual = SCHEIMAN_STATE.s_d3_phoria;
+  const hasDistInduced = dPhoriaInduced !== null && dPhoriaInduced !== undefined && !isNaN(dPhoriaInduced);
+  const hasDistHabitual = dPhoriaHabitual !== null && dPhoriaHabitual !== undefined && !isNaN(dPhoriaHabitual);
+  const dPhoria = hasDistInduced ? dPhoriaInduced : (hasDistHabitual ? dPhoriaHabitual : null);
+  const dPhoriaFromHabitual = !hasDistInduced && hasDistHabitual;
+
   const nPhoria = SCHEIMAN_STATE.s_n_phoria;
   const nBoBlur = SCHEIMAN_STATE.s_n_bo_blur;
   const nBoBreak = SCHEIMAN_STATE.s_n_bo_break;
@@ -2074,6 +2180,7 @@ function evaluateScheiman() {
   const useDist = !useNear && dPhoria !== null && !isNaN(dPhoria) && dPhoria > 0;
   const exoDemand = useNear ? nPhoria : (useDist ? dPhoria : null);
   const exoScope = useNear ? 'Near' : (useDist ? 'Distance' : '');
+  const exoDemandScope = useNear ? 'Near' : (useDist ? (dPhoriaFromHabitual ? 'Distance (#3)' : 'Distance') : '');
   const pfvReserve = useNear
     ? ((nBoBlur !== null && !isNaN(nBoBlur)) ? nBoBlur : (nBoBreak !== null && !isNaN(nBoBreak) ? nBoBreak : null))
     : (useDist
@@ -2087,7 +2194,7 @@ function evaluateScheiman() {
   const sheardBadgeEl = document.getElementById('sheardStatusBadge');
 
   if (exoDemand !== null) {
-    if (sheardDemEl) sheardDemEl.textContent = `+${fmt(exoDemand, 1)}Δ ${exoScope} Exo`;
+    if (sheardDemEl) sheardDemEl.textContent = `+${fmt(exoDemand, 1)}Δ ${exoDemandScope} Exo`;
     if (sheardReqEl) sheardReqEl.textContent = `${fmt(2 * exoDemand, 1)}Δ (2× demand)`;
     if (pfvReserve !== null) {
       if (sheardResEl) sheardResEl.textContent = `${fmt(pfvReserve, 1)}Δ ${exoScope} BO (PFV)`;
@@ -2126,7 +2233,10 @@ function evaluateScheimanClassification(acaRatio = null) {
   if (!box || !tag || !title || !desc || !mgmt) return;
 
   const ct = analyzeCoverTest();
-  const dPhoria = SCHEIMAN_STATE.s_d_phoria ?? null;
+  const dPhoriaInduced = SCHEIMAN_STATE.s_d_phoria ?? null;
+  const dPhoriaHabitual = SCHEIMAN_STATE.s_d3_phoria ?? null;
+  const dPhoria = dPhoriaInduced !== null ? dPhoriaInduced : dPhoriaHabitual;
+  const dPhoriaSourceTag = (dPhoriaInduced === null && dPhoriaHabitual !== null) ? ' via #3 Habitual' : '';
   const nPhoria = SCHEIMAN_STATE.s_n_phoria ?? null;
   const npcBreak = SCHEIMAN_STATE.s_npc_break ?? null;
   const nBoBreak = SCHEIMAN_STATE.s_n_bo_break ?? null;
@@ -2163,6 +2273,14 @@ function evaluateScheimanClassification(acaRatio = null) {
   const nExo = nPhoria !== null ? nPhoria : 0;
   const phoriaDiff = nExo - dExo; // Positive = more Exo at near; Negative = more Eso at near
   const acaNote = (acaRatio !== null && !isNaN(acaRatio)) ? ` Gradient AC/A is ${fmt(acaRatio, 1)}:1.` : '';
+  let distShiftNote = '';
+  if (dPhoriaInduced !== null && dPhoriaHabitual !== null) {
+    const dShift = dPhoriaInduced - dPhoriaHabitual;
+    if (Math.abs(dShift) >= 2.0) {
+      const shiftDir = dShift > 0 ? `+${fmt(dShift, 1)}Δ Exo` : `${fmt(Math.abs(dShift), 1)}Δ Eso`;
+      distShiftNote = ` Lens-induced distance shift (#3 → #8): ${shiftDir} shift.`;
+    }
+  }
 
   const buildCtSupportNote = (expectedPatterns = []) => {
     if (!ct.hasAny) return '';
@@ -2206,7 +2324,7 @@ function evaluateScheimanClassification(acaRatio = null) {
     matched = {
       tag: 'CONVERGENCE INSUFFICIENCY (CI)',
       title: 'Convergence Insufficiency (High Evidence / CITT Protocol)',
-      desc: `Patient exhibits significantly greater exophoria at near (${fmt(nExo, 1)}Δ) compared to distance (${fmt(dExo, 1)}Δ), receded NPC (${npcBreak !== null ? fmt(npcBreak, 1) + ' cm' : 'not entered'}), and deficient positive fusional vergence reserves (low BO).${acaNote}${bafNote}${ctNote}`,
+      desc: `Patient exhibits significantly greater exophoria at near (${fmt(nExo, 1)}Δ) compared to distance (${fmt(dExo, 1)}Δ${dPhoriaSourceTag}), receded NPC (${npcBreak !== null ? fmt(npcBreak, 1) + ' cm' : 'not entered'}), and deficient positive fusional vergence reserves (low BO).${acaNote}${distShiftNote}${bafNote}${ctNote}`,
       mgmt: mgmtList
     };
   }
@@ -2225,7 +2343,7 @@ function evaluateScheimanClassification(acaRatio = null) {
     matched = {
       tag: 'CONVERGENCE EXCESS (CE)',
       title: 'Convergence Excess (Near Esophoria / High AC/A Trend)',
-      desc: `Patient shows clinically significant esophoria at near (${fmt(Math.abs(nExo), 1)}Δ Eso) with reduced near negative fusional vergence (BI) and elevated accommodative lag.${acaNote}${bafNote}${ctNote}`,
+      desc: `Patient shows clinically significant esophoria at near (${fmt(Math.abs(nExo), 1)}Δ Eso) with reduced near negative fusional vergence (BI) and elevated accommodative lag.${acaNote}${distShiftNote}${bafNote}${ctNote}`,
       mgmt: mgmtList
     };
   }
@@ -2235,7 +2353,7 @@ function evaluateScheimanClassification(acaRatio = null) {
     matched = {
       tag: 'DIVERGENCE INSUFFICIENCY (DI)',
       title: 'Divergence Insufficiency (Distance Esophoria Predominance)',
-      desc: `Marked esophoria at distance (${fmt(Math.abs(dExo), 1)}Δ Eso) compared to near, with deficient distance base-in (NFV) reserves. Comitant deviation.${acaNote}${ctNote}`,
+      desc: `Marked esophoria at distance (${fmt(Math.abs(dExo), 1)}Δ Eso${dPhoriaSourceTag}) compared to near, with deficient distance base-in (NFV) reserves. Comitant deviation.${acaNote}${distShiftNote}${ctNote}`,
       mgmt: [
         'Carefully verify comitance in 9 gazes and rule out cranial nerve VI paresis or systemic/neurological etiologies if recent or sudden onset.',
         'Base-Out relieving prism prescribed primarily for full-time distance wear.',
@@ -2257,7 +2375,7 @@ function evaluateScheimanClassification(acaRatio = null) {
     matched = {
       tag: 'DIVERGENCE EXCESS (DE)',
       title: 'Divergence Excess (High Distance Exophoria)',
-      desc: `Distance exophoria (${fmt(dExo, 1)}Δ) is significantly greater than near phoria, with normal near point of convergence and high AC/A characteristics.${acaNote}${ctNote}`,
+      desc: `Distance exophoria (${fmt(dExo, 1)}Δ${dPhoriaSourceTag}) is significantly greater than near phoria, with normal near point of convergence and high AC/A characteristics.${acaNote}${distShiftNote}${ctNote}`,
       mgmt: mgmtList
     };
   }
@@ -2267,7 +2385,7 @@ function evaluateScheimanClassification(acaRatio = null) {
     matched = {
       tag: 'BASIC EXOPHORIA',
       title: 'Basic Exophoria (Equal Distance & Near Exophoria)',
-      desc: `Exophoria of similar magnitude at distance (${fmt(dExo, 1)}Δ) and near (${fmt(nExo, 1)}Δ) with normal AC/A ratio and reduced positive fusional reserves across both distances.${acaNote}${ctNote}`,
+      desc: `Exophoria of similar magnitude at distance (${fmt(dExo, 1)}Δ${dPhoriaSourceTag}) and near (${fmt(nExo, 1)}Δ) with normal AC/A ratio and reduced positive fusional reserves across both distances.${acaNote}${distShiftNote}${ctNote}`,
       mgmt: [
         'Vision therapy designed to build positive fusional vergence (BO) at both distance and near.',
         'Relieving Base-In prism (Sheard\'s demand) for full-time refractive correction if therapy is not elected.'
@@ -2280,7 +2398,7 @@ function evaluateScheimanClassification(acaRatio = null) {
     matched = {
       tag: 'BASIC ESOPHORIA',
       title: 'Basic Esophoria (Equal Distance & Near Esophoria)',
-      desc: `Esophoria of similar magnitude at distance (${fmt(Math.abs(dExo), 1)}Δ Eso) and near (${fmt(Math.abs(nExo), 1)}Δ Eso) with reduced negative fusional vergence (BI) reserves.${acaNote}${ctNote}`,
+      desc: `Esophoria of similar magnitude at distance (${fmt(Math.abs(dExo), 1)}Δ Eso${dPhoriaSourceTag}) and near (${fmt(Math.abs(nExo), 1)}Δ Eso) with reduced negative fusional vergence (BI) reserves.${acaNote}${distShiftNote}${ctNote}`,
       mgmt: [
         'Full distance hyperopic correction determined via cycloplegic or static retinoscopy.',
         'Base-Out prism prescription for relieving prism demand.',
@@ -2295,7 +2413,7 @@ function evaluateScheimanClassification(acaRatio = null) {
     matched = {
       tag: 'FUSIONAL VERGENCE DYSFUNCTION (FVD)',
       title: 'Fusional Vergence Dysfunction (Normal Alignment, Deficient Reserves & Facility)',
-      desc: `Normal distance and near phorias (orthophoria or near ortho), but reduced fusional reserves in both directions (low BO and BI), and poor binocular accommodative facility despite normal monocular facility.${ctNote}`,
+      desc: `Normal distance and near phorias (orthophoria or near ortho), but reduced fusional reserves in both directions (low BO and BI), and poor binocular accommodative facility despite normal monocular facility.${distShiftNote}${ctNote}`,
       mgmt: [
         'Office-based vision therapy is the primary definitive treatment (high success rate).',
         'Prisms and plus lenses are not indicated because phorias are ortho/normal.'
@@ -2399,9 +2517,9 @@ function evaluateScheimanClassification(acaRatio = null) {
     matched = {
       tag: suspectTag,
       title: suspectTitle,
-      desc: `${buildCtSupportNote([ct.pattern]).trim()}${acaNote} Encode distance and near lateral phorias (#8, #13b), NPC, and smooth fusional vergences (BI & BO) to confirm the definitive Scheiman & Wick diagnosis.`,
+      desc: `${buildCtSupportNote([ct.pattern]).trim()}${acaNote} Encode distance and near lateral phorias (#3/#8, #13b), NPC, and smooth fusional vergences (BI & BO) to confirm the definitive Scheiman & Wick diagnosis.`,
       mgmt: [
-        'Quantify distance (#8) and near (#13b) lateral phorias plus Gradient AC/A to confirm distance-vs-near alignment relationship.',
+        'Quantify distance (#3/#8) and near (#13b) lateral phorias plus Gradient AC/A to confirm distance-vs-near alignment relationship.',
         'Measure NPC and smooth fusional vergence reserves (BI / NFV and BO / PFV) to evaluate compensating reserve adequacy.'
       ]
     };
@@ -2409,12 +2527,12 @@ function evaluateScheimanClassification(acaRatio = null) {
   // 11. Normal / Balanced
   else {
     const alignmentSummary = hasNonCtData
-      ? `Distance phoria (${fmt(dExo, 1)}Δ) and near phoria (${fmt(nExo, 1)}Δ) are within expected Morgan normative ranges, with adequate compensating reserves.`
+      ? `Distance phoria (${fmt(dExo, 1)}Δ${dPhoriaSourceTag}) and near phoria (${fmt(nExo, 1)}Δ) are within expected Morgan normative ranges, with adequate compensating reserves.`
       : 'Cover test shows compensated alignment without slow recovery.';
     matched = {
       tag: 'BALANCED BINOCULAR FUNCTION',
       title: 'Findings Within Normal Limits / Borderline Tolerance',
-      desc: `${alignmentSummary}${acaNote}${buildCtSupportNote(['ortho'])}`,
+      desc: `${alignmentSummary}${acaNote}${distShiftNote}${buildCtSupportNote(['ortho'])}`,
       mgmt: [
         'Routine visual hygiene and ergonomic counsel for near computer tasks.',
         'Re-evaluate if patient reports intermittent asthenopia, diplopia, or visual fatigue.'
@@ -2434,7 +2552,7 @@ const PRESET_SCHEIMAN_CI = {
   s_ct_near_dir: 'exo', s_ct_near_speed: 'slow',
   s_ret4: -0.50, s_sub7a: -0.75,
   s_age: 22, s_amp: 12.0, s_npa: 8.3,
-  s_d_phoria: 1.0,
+  s_d3_phoria: 1.0, s_d_phoria: 1.0,
   s_d_bi_blur: null, s_d_bi_break: 8, s_d_bi_rec: 5,
   s_d_bo_blur: 9, s_d_bo_break: 19, s_d_bo_rec: 10,
   s_npc_break: 11.0, s_npc_rec: 15.0,
@@ -2452,7 +2570,7 @@ const PRESET_SCHEIMAN_CE = {
   s_ct_near_dir: 'eso', s_ct_near_speed: 'slow',
   s_ret4: 0.25, s_sub7a: 0.00,
   s_age: 18, s_amp: 13.5, s_npa: 7.4,
-  s_d_phoria: -1.0,
+  s_d3_phoria: -1.0, s_d_phoria: -1.0,
   s_d_bi_blur: null, s_d_bi_break: 7, s_d_bi_rec: 4,
   s_d_bo_blur: 9, s_d_bo_break: 19, s_d_bo_rec: 10,
   s_npc_break: 3.5, s_npc_rec: 5.0,
@@ -2470,7 +2588,7 @@ const PRESET_SCHEIMAN_BASIC_EXO = {
   s_ct_near_dir: 'exo', s_ct_near_speed: 'slow',
   s_ret4: -1.25, s_sub7a: -1.50,
   s_age: 26, s_amp: 11.0, s_npa: 9.1,
-  s_d_phoria: 8.0,
+  s_d3_phoria: 7.5, s_d_phoria: 8.0,
   s_d_bi_blur: null, s_d_bi_break: 9, s_d_bi_rec: 6,
   s_d_bo_blur: 6, s_d_bo_break: 11, s_d_bo_rec: 5,
   s_npc_break: 4.5, s_npc_rec: 6.5,

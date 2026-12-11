@@ -1948,3 +1948,60 @@ tr.ct-row-disabled td {
   padding: 12px 18px;
 }
 
+/* Distance Habitual (#3) vs. Induced (#8) Phoria Shift Banner */
+.phoria-shift-box {
+  margin: 12px 18px 16px;
+  padding: 11px 14px;
+  background: #FAF8F2;
+  border: 1px solid #DFCBA3;
+  border-radius: 4px;
+}
+
+.phoria-shift-hint {
+  font-size: 12px;
+  color: var(--ink-soft);
+  line-height: 1.45;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.phoria-shift-pill {
+  display: inline-block;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 700;
+  color: #5D3E0A;
+  background: var(--brass-soft);
+  border: 1px solid rgba(168, 121, 43, 0.4);
+  padding: 1px 7px;
+  border-radius: 3px;
+  white-space: nowrap;
+}
+
+.phoria-shift-pill.exo {
+  color: var(--high);
+  background: var(--high-bg);
+  border-color: rgba(180, 70, 60, 0.35);
+}
+
+.phoria-shift-pill.eso {
+  color: var(--low);
+  background: var(--low-bg);
+  border-color: rgba(61, 108, 147, 0.35);
+}
+
+.phoria-shift-pill.neutral {
+  color: var(--wnl);
+  background: var(--wnl-bg);
+  border-color: rgba(47, 109, 79, 0.35);
+}
+
+.phoria-shift-pill.fallback {
+  color: #7A530E;
+  background: var(--amber-bg);
+  border-color: rgba(198, 138, 46, 0.4);
+}
+
+
